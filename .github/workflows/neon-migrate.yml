@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Verify migration credential
+      - name: Verify direct migration credential
         env:
           DATABASE_URL: ${{ secrets.NEON_MIGRATION_DATABASE_URL }}
         run: |
@@ -35,6 +35,24 @@ jobs:
             echo "::error::Add NEON_MIGRATION_DATABASE_URL in repository Actions secrets."
             exit 1
           fi
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+          url = urlparse(os.environ["DATABASE_URL"])
+          if url.scheme not in ("postgres", "postgresql") or not url.hostname:
+              raise SystemExit("DATABASE_URL is not a valid PostgreSQL URL.")
+          if "-pooler" in url.hostname:
+              raise SystemExit("Use the direct/unpooled Neon URL for migrations.")
+          if url.path.lstrip("/") != "zainussunna":
+              raise SystemExit("DATABASE_URL points to an unexpected database.")
+          print("Migration target validated (host and credentials hidden).")
+          PY
+
+      - name: Check Django configuration
+        env:
+          DATABASE_URL: ${{ secrets.NEON_MIGRATION_DATABASE_URL }}
+          DEBUG: "False"
+        run: python manage.py check
 
       - name: Apply Django migrations
         env:
