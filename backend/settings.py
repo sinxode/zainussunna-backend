@@ -13,12 +13,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Security settings
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
-
 if not SECRET_KEY:
-    SECRET_KEY = 'django-insecure-dev-key-for-local-development-only-change-in-production'
-    print("⚠️  WARNING: Using insecure fallback SECRET_KEY. Set DJANGO_SECRET_KEY for production!")
+    if os.environ.get('VERCEL') == '1' or os.environ.get('DEBUG', 'False').lower() not in ('true', '1', 'yes'):
+        raise RuntimeError('DJANGO_SECRET_KEY must be configured in production.')
+    SECRET_KEY = 'django-insecure-local-development-only-change-in-production'
 
-DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
+DEBUG = os.environ.get('DEBUG', 'False').lower() in ('true', '1', 'yes')
 
 ALLOWED_HOSTS_ENV = os.environ.get('ALLOWED_HOSTS', '')
 if ALLOWED_HOSTS_ENV:
@@ -31,8 +31,6 @@ else:
         "zainussunnaacademy.com",
         "www.zainussunnaacademy.com",
         "api.zainussunnaacademy.com",
-        "zainussunna-backend.onrender.com",
-        "*.onrender.com",
     ]
 
 CSRF_TRUSTED_ORIGINS_ENV = os.environ.get('CSRF_TRUSTED_ORIGINS', '')
@@ -45,7 +43,6 @@ else:
         "https://zainussunnaacademy.com",
         "https://www.zainussunnaacademy.com",
         "https://api.zainussunnaacademy.com",
-        "https://zainussunna-backend.onrender.com",
     ]
 
 
@@ -102,12 +99,9 @@ WSGI_APPLICATION = 'backend.wsgi.application'
 
 # Database configuration
 db_url = os.environ.get('DATABASE_URL')
-
 if db_url:
     import dj_database_url
-    DATABASES = {
-        'default': dj_database_url.parse(db_url, conn_max_age=600)
-    }
+    DATABASES = {'default': dj_database_url.parse(db_url, conn_max_age=0, ssl_require=True)}
 else:
     db_host = os.environ.get('DB_HOST')
     if db_host:
@@ -199,6 +193,7 @@ if CORS_ALLOWED_ORIGINS_ENV:
     CORS_ALLOWED_ORIGINS = [origin.strip() for origin in CORS_ALLOWED_ORIGINS_ENV.split(',') if origin.strip()]
 else:
     CORS_ALLOWED_ORIGINS = [
+        "https://api.zainussunnaacademy.com",
         "https://localhost",
         "https://127.0.0.1",
         "http://localhost:3001",
