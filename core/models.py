@@ -4,8 +4,9 @@ Process-driven, state-controlled admission system with backend authority.
 """
 import uuid
 import hashlib
-from django.db import models
+from django.db import models, transaction
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 
@@ -50,6 +51,22 @@ class Program(TimeStampedModel):
     gallery = models.JSONField(default=list, blank=True)
     # faq: [{"q": "question", "a": "answer"}, ...]
     faq = models.JSONField(default=list, blank=True)
+
+    # CMS Extensions (backward-compatible)
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('published', 'Published'),
+    ]
+    short_description = models.TextField(blank=True)
+    duration = models.CharField(max_length=100, blank=True)
+    eligibility = models.CharField(max_length=255, blank=True)
+    medium = models.CharField(max_length=120, blank=True)
+    details = models.JSONField(default=list, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='published', db_index=True)
+    meta_title = models.CharField(max_length=200, blank=True)
+    meta_description = models.TextField(blank=True)
+    draft_data = models.JSONField(default=dict, blank=True)
+    has_unpublished_changes = models.BooleanField(default=False)
     
     class Meta:
         ordering = ['display_order', 'name']
@@ -488,40 +505,180 @@ class InternalNote(TimeStampedModel):
 
 class ContentPage(TimeStampedModel):
     """
-    Managed content pages - About, Programs, Contact, Faculty.
-    Section-based, orderable blocks, versioning.
+    Managed content pages - About, Programs, Contact, Legal, and custom CMS pages.
+    Supports draft vs published separation, structured PageSections, and PageRevisions.
     """
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('published', 'Published'),
+        ('archived', 'Archived'),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     slug = models.SlugField(unique=True)
     title = models.CharField(max_length=200)
-    is_published = models.BooleanField(default=False)
+    subtitle = models.CharField(max_length=255, blank=True)
+    introduction = models.TextField(blank=True)
+    featured_image = models.ImageField(upload_to='pages/', null=True, blank=True)
+    is_published = models.BooleanField(default=False, db_index=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', db_index=True)
     version = models.PositiveIntegerField(default=1)
-    
+
     # SEO
     meta_title = models.CharField(max_length=200, blank=True)
     meta_description = models.TextField(blank=True)
-    
-    # Content as ordered blocks
+
+    # Content as ordered blocks (legacy + inline JSON support)
     content_blocks = models.JSONField(
         default=list,
+        blank=True,
         help_text='[{"type": "text", "order": 1, "data": {...}}, {"type": "image", "order": 2, "data": {...}}]'
     )
-    
+
+    # Draft buffer so draft edits never overwrite published content
+    draft_data = models.JSONField(default=dict, blank=True)
+    has_unpublished_changes = models.BooleanField(default=False)
+    published_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='published_content_pages',
+    )
+    show_in_navigation = models.BooleanField(default=False)
+    display_order = models.PositiveIntegerField(default=0)
+    is_system = models.BooleanField(default=False)
+
     # Visibility controls
     visible_from = models.DateTimeField(null=True, blank=True)
     visible_until = models.DateTimeField(null=True, blank=True)
-    
+
     class Meta:
-        ordering = ['title']
-    
+        ordering = ['display_order', 'title']
+
     def __str__(self):
         return self.title
-    
-    def save(self, *args, **kwargs):
-        # Increment version on update
-        if self.pk:
-            self.version += 1
-        super().save(*args, **kwargs)
+
+    def build_snapshot(self, stage='published'):
+        """Build a serializable snapshot of page metadata and sections."""
+        sections_qs = self.sections.filter(stage=stage).order_by('display_order', 'created_at')
+        sections = [
+            {
+                'id': str(sec.id),
+                'section_type': sec.section_type,
+                'title': sec.title,
+                'content': sec.content,
+                'display_order': sec.display_order,
+                'is_visible': sec.is_visible,
+            }
+            for sec in sections_qs
+        ]
+        return {
+            'title': self.title,
+            'slug': self.slug,
+            'subtitle': self.subtitle,
+            'introduction': self.introduction,
+            'meta_title': self.meta_title,
+            'meta_description': self.meta_description,
+            'content_blocks': self.content_blocks,
+            'featured_image': self.featured_image.url if self.featured_image else '',
+            'sections': sections,
+        }
+
+    @transaction.atomic
+    def publish(self, user=None, change_note='Published changes'):
+        """
+        Transaction-safe publish: applies working draft_data and draft PageSections
+        to live published fields and creates an immutable PageRevision snapshot.
+        """
+        from .cms_models import PageSection, PageRevision
+
+        draft = self.draft_data or {}
+        if draft:
+            self.title = draft.get('title', self.title)
+            self.subtitle = draft.get('subtitle', self.subtitle)
+            self.introduction = draft.get('introduction', self.introduction)
+            self.meta_title = draft.get('meta_title', self.meta_title)
+            self.meta_description = draft.get('meta_description', self.meta_description)
+            if 'content_blocks' in draft:
+                self.content_blocks = draft.get('content_blocks', [])
+
+        # Sync draft sections -> published sections atomically
+        draft_sections = list(self.sections.filter(stage='draft').order_by('display_order', 'created_at'))
+        if draft_sections or draft.get('sections_managed'):
+            self.sections.filter(stage='published').delete()
+            for idx, sec in enumerate(draft_sections):
+                PageSection.objects.create(
+                    page=self,
+                    stage='published',
+                    section_type=sec.section_type,
+                    title=sec.title,
+                    content=sec.content,
+                    display_order=sec.display_order if sec.display_order is not None else idx,
+                    is_visible=sec.is_visible,
+                )
+
+        self.is_published = True
+        self.status = 'published'
+        self.has_unpublished_changes = False
+        self.published_at = timezone.now()
+        if user and getattr(user, 'is_authenticated', False):
+            self.published_by = user
+        self.version = (self.version or 0) + 1
+        self.save()
+
+        snapshot = self.build_snapshot(stage='published')
+        last_rev = self.revisions.order_by('-version_number').first()
+        next_rev_num = (last_rev.version_number + 1) if last_rev else 1
+        revision = PageRevision.objects.create(
+            page=self,
+            version_number=next_rev_num,
+            title=self.title,
+            slug=self.slug,
+            snapshot=snapshot,
+            change_note=change_note or f'Published v{next_rev_num}',
+            created_by=user if (user and getattr(user, 'is_authenticated', False)) else None,
+            is_published_snapshot=True,
+        )
+        return revision
+
+    @transaction.atomic
+    def restore_revision(self, revision, user=None, publish_immediately=False):
+        """
+        Restore a historical PageRevision into the page draft (and optionally publish).
+        """
+        from .cms_models import PageSection
+
+        snap = revision.snapshot or {}
+        draft_payload = {
+            'title': snap.get('title', revision.title),
+            'subtitle': snap.get('subtitle', ''),
+            'introduction': snap.get('introduction', ''),
+            'meta_title': snap.get('meta_title', ''),
+            'meta_description': snap.get('meta_description', ''),
+            'content_blocks': snap.get('content_blocks', []),
+            'sections_managed': True,
+        }
+        self.draft_data = draft_payload
+        self.has_unpublished_changes = True
+
+        self.sections.filter(stage='draft').delete()
+        for idx, sec_data in enumerate(snap.get('sections', [])):
+            PageSection.objects.create(
+                page=self,
+                stage='draft',
+                section_type=sec_data.get('section_type', 'rich_text'),
+                title=sec_data.get('title', ''),
+                content=sec_data.get('content', {}),
+                display_order=sec_data.get('display_order', idx),
+                is_visible=sec_data.get('is_visible', True),
+            )
+        self.save()
+
+        if publish_immediately:
+            return self.publish(user=user, change_note=f'Restored from v{revision.version_number}')
+        return revision
 
 
 class Achievement(TimeStampedModel):
@@ -541,6 +698,13 @@ class Achievement(TimeStampedModel):
     category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, default='academic')
     image = models.ImageField(upload_to='achievements/', null=True, blank=True)
     is_visible = models.BooleanField(default=True)
+    is_featured = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=20,
+        choices=[('draft', 'Draft'), ('published', 'Published')],
+        default='published',
+        db_index=True,
+    )
     display_order = models.PositiveIntegerField(default=0)
     
     class Meta:
@@ -574,6 +738,14 @@ class GalleryItem(TimeStampedModel):
     )
     display_order = models.PositiveIntegerField(default=0)
     is_visible = models.BooleanField(default=True)
+    is_featured = models.BooleanField(default=False)
+    alt_text = models.CharField(max_length=255, blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=[('draft', 'Draft'), ('published', 'Published')],
+        default='published',
+        db_index=True,
+    )
     
     class Meta:
         ordering = ['-created_at', '-display_order']
@@ -649,8 +821,17 @@ class Faculty(TimeStampedModel):
     bio = models.TextField(blank=True)
     photo = models.ImageField(upload_to='faculty/', null=True, blank=True)
     phone = models.CharField(max_length=20, blank=True, help_text="Contact number")
+    email = models.EmailField(blank=True)
     display_order = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
+    is_visible = models.BooleanField(default=True)
+    is_featured = models.BooleanField(default=False)
+    publish_status = models.CharField(
+        max_length=20,
+        choices=[('draft', 'Draft'), ('published', 'Published')],
+        default='published',
+        db_index=True,
+    )
     
     class Meta:
         ordering = ['display_order', 'name']
@@ -1197,3 +1378,19 @@ class AcademicClass(TimeStampedModel):
     def get_student_count(self):
         """Get number of enrolled students"""
         return self.students.count()
+
+
+# Import CMS models so Django migrations and admin register them under core
+from .cms_models import (  # noqa: E402, F401
+    AdminUserProfile,
+    LoginAttempt,
+    PageSection,
+    PageRevision,
+    HomepageConfig,
+    Event,
+    NavigationItem,
+    MediaAsset,
+    SiteSettings,
+    SEOSettings,
+    ActivityLog,
+)

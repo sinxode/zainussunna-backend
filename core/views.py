@@ -535,14 +535,15 @@ def student_detail(request, pk):
 #=
 
 class ProgramViewSet(viewsets.ReadOnlyModelViewSet):
-    """Public API for Programs - list and retrieve only"""
-    queryset = Program.objects.filter(is_active=True)
+    """Public API for Programs - published and active only"""
+    queryset = Program.objects.filter(is_active=True, status='published')
     serializer_class = ProgramSerializer
     permission_classes = [permissions.AllowAny]
     
     @action(detail=True, methods=['get'])
     def schema(self, request, pk=None):
         """Get program-specific form schema"""
+        from .serializers import ProgramFieldSerializer
         program = self.get_object()
         fields = program.fields.filter(is_visible=True)
         serializer = ProgramFieldSerializer(fields, many=True)
@@ -550,15 +551,15 @@ class ProgramViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class AchievementViewSet(viewsets.ReadOnlyModelViewSet):
-    """Public API for Achievements - list and retrieve only"""
-    queryset = Achievement.objects.filter(is_visible=True)
+    """Public API for Achievements - published and visible only"""
+    queryset = Achievement.objects.filter(is_visible=True, status='published')
     serializer_class = AchievementSerializer
     permission_classes = [permissions.AllowAny]
 
 
 class GalleryViewSet(viewsets.ReadOnlyModelViewSet):
-    """Public API for Gallery - list and retrieve only"""
-    queryset = GalleryItem.objects.filter(is_visible=True)
+    """Public API for Gallery - published and visible only"""
+    queryset = GalleryItem.objects.filter(is_visible=True, status='published')
     serializer_class = GalleryItemSerializer
     permission_classes = [permissions.AllowAny]
     
@@ -571,17 +572,32 @@ class GalleryViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class FacultyViewSet(viewsets.ReadOnlyModelViewSet):
-    """Public API for Faculty - list and retrieve only"""
-    queryset = Faculty.objects.filter(status='active')
+    """Public API for Faculty - active, visible, published only"""
+    queryset = Faculty.objects.filter(status='active', is_visible=True, publish_status='published')
     serializer_class = FacultySerializer
     permission_classes = [permissions.AllowAny]
 
 
 class ContentPageViewSet(viewsets.ReadOnlyModelViewSet):
-    """Public API for Content Pages - list and retrieve only"""
-    queryset = ContentPage.objects.filter(is_published=True)
+    """Public API for Content Pages - published only (supports slug or UUID lookup)"""
+    queryset = ContentPage.objects.filter(is_published=True, status='published')
     serializer_class = ContentPageSerializer
     permission_classes = [permissions.AllowAny]
+    lookup_field = 'slug'
+
+    def get_object(self):
+        import uuid
+        lookup_val = self.kwargs.get(self.lookup_field)
+        qs = self.filter_queryset(self.get_queryset())
+        try:
+            uuid.UUID(str(lookup_val))
+            obj = qs.filter(id=lookup_val).first()
+            if obj:
+                return obj
+        except ValueError:
+            pass
+        from django.shortcuts import get_object_or_404
+        return get_object_or_404(qs, slug=lookup_val)
 
 
 

@@ -12,6 +12,10 @@ from .models import (
     Achievement, GalleryItem, Enquiry, AnalyticEvent, Faculty, WhatsAppConfig,
     Student, Attendance, ExamResult, StudentNote, Exam, ExamMark
 )
+from .cms_models import (
+    AdminUserProfile, PageSection, PageRevision, HomepageConfig,
+    Event, NavigationItem, MediaAsset, SiteSettings, SEOSettings, ActivityLog
+)
 
 
 class ZainussunnaAdminSite(AdminSite):
@@ -349,6 +353,20 @@ class StudentNoteAdmin(admin.ModelAdmin):
 
 
 admin_site.register(StudentNote, StudentNoteAdmin)
+
+for _cms_model in (
+    AdminUserProfile,
+    PageSection,
+    PageRevision,
+    HomepageConfig,
+    Event,
+    NavigationItem,
+    MediaAsset,
+    SiteSettings,
+    SEOSettings,
+    ActivityLog,
+):
+    admin_site.register(_cms_model)
 
 # Note: Models are registered only with custom admin_site above
 # The default admin.site is not used - use /zainussunna-admin/ instead
