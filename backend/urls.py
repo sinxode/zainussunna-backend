@@ -1,15 +1,29 @@
 """
 URL Configuration for Backend
 """
+import os
 from django.contrib import admin
 from core.admin import admin_site
 from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
+from django.http import Http404, JsonResponse
+from django.utils._os import safe_join
 from django.views.static import serve
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from django.http import JsonResponse
+
+
+def serve_media(request, path):
+    """Serve uploaded media from MEDIA_ROOT, falling back to bundled cms_seed_media."""
+    try:
+        full_media = safe_join(str(settings.MEDIA_ROOT), path)
+    except ValueError as exc:
+        raise Http404("Invalid media path") from exc
+    if os.path.isfile(full_media):
+        return serve(request, path, document_root=settings.MEDIA_ROOT)
+    seed_root = settings.BASE_DIR / "cms_seed_media"
+    return serve(request, path, document_root=seed_root)
 
 
 def health_check(request):
@@ -46,13 +60,9 @@ urlpatterns = [
     path('health/', health_check),
 ]
 
-# Serve media files in development AND production
-# Note: static() only works when DEBUG=True, so we add a manual re_path for production
-urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
-
-# Manual media and static serving for production environments (DEBUG=False)
+# Serve media files in development AND production (MEDIA_ROOT + cms_seed_media fallback)
 urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+    re_path(r'^media/(?P<path>.*)$', serve_media),
     re_path(r'^static/(?P<path>.*)$', serve, {'document_root': settings.STATIC_ROOT}),
 ]
 

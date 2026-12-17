@@ -368,15 +368,26 @@ class CMSModelsPublishingAndPublicVisibilityTests(TestCase):
         self.assertEqual(del_res.status_code, 409)
 
     def test_existing_public_content_slug_lookup_preserved(self):
-        ContentPage.objects.create(
+        ContentPage.objects.get_or_create(
             slug="privacy-policy",
-            title="Privacy Policy",
-            is_published=True,
-            status="published",
+            defaults={
+                "title": "Privacy Policy",
+                "is_published": True,
+                "status": "published",
+            },
         )
         res = self.public_client.get("/api/core/content/privacy-policy/")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["slug"], "privacy-policy")
+
+    def test_seeded_gallery_and_media_fallback_serve(self):
+        pub_res = self.public_client.get("/api/core/gallery/")
+        self.assertEqual(pub_res.status_code, 200)
+        payload = pub_res.json()
+        results = payload.get("results", payload)
+        self.assertGreaterEqual(len(results), 12)
+        media_res = self.public_client.get("/media/gallery/IMG_0072.jpeg")
+        self.assertEqual(media_res.status_code, 200)
 
 
 class CMSModulesCRUDAndValidationTests(TestCase):
