@@ -252,7 +252,13 @@ class CMSLogoutView(APIView):
             actor=user,
         )
         logout(request)
-        response = Response({"authenticated": False, "message": "Signed out successfully."})
+        response = Response(
+            {
+                "authenticated": False,
+                "message": "Signed out successfully.",
+                "csrfToken": get_token(request),
+            }
+        )
         response.delete_cookie(settings.SESSION_COOKIE_NAME)
         return response
 
@@ -325,4 +331,9 @@ class CMSChangePasswordView(APIView):
             actor=user,
         )
 
-        return Response({"message": "Password updated successfully."})
+        return Response(
+            {
+                "message": "Password updated successfully.",
+                "csrfToken": get_token(request),
+            }
+        )

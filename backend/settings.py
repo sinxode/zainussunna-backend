@@ -30,6 +30,7 @@ else:
         "testserver",
         "zainussunnaacademy.com",
         "www.zainussunnaacademy.com",
+        "admin.zainussunnaacademy.com",
         "api.zainussunnaacademy.com",
     ]
 
@@ -44,6 +45,7 @@ else:
         "https://127.0.0.1",
         "https://zainussunnaacademy.com",
         "https://www.zainussunnaacademy.com",
+        "https://admin.zainussunnaacademy.com",
         "https://api.zainussunnaacademy.com",
     ]
 
@@ -206,6 +208,7 @@ else:
         "http://127.0.0.1:5173",
         "https://zainussunnaacademy.com",
         "https://www.zainussunnaacademy.com",
+        "https://admin.zainussunnaacademy.com",
     ]
 
 # Allow custom headers for faculty authentication
@@ -218,12 +221,21 @@ CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOW_CREDENTIALS = True
 
 # Secure Session & CSRF Cookie Settings (HTTP-only sessions for CMS Admin)
+IS_VERCEL_RUNTIME = (
+    os.environ.get('VERCEL') == '1'
+    or bool(os.environ.get('VERCEL_ENV'))
+    or os.environ.get('FORCE_SECURE_COOKIES', '').lower() in ('true', '1', 'yes')
+)
+if IS_VERCEL_RUNTIME:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_SECURE = IS_VERCEL_RUNTIME
+SESSION_COOKIE_SAMESITE = 'None' if IS_VERCEL_RUNTIME else 'Lax'
 SESSION_COOKIE_AGE = 60 * 60 * 12  # 12 hours
 SESSION_SAVE_EVERY_REQUEST = True
 CSRF_COOKIE_HTTPONLY = False
-CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SECURE = IS_VERCEL_RUNTIME
+CSRF_COOKIE_SAMESITE = 'None' if IS_VERCEL_RUNTIME else 'Lax'
 
 # File upload settings
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10MB

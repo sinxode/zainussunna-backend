@@ -40,6 +40,7 @@ if not SECRET_KEY or SECRET_KEY == 'django-insecure-dev-key-for-local-developmen
 # Do not rely on environment variables until everything works.
 ALLOWED_HOSTS = [
     "api.zainussunnaacademy.com",
+    "admin.zainussunnaacademy.com",
     "zainussunnaacademy.com",
     "www.zainussunnaacademy.com",
     "zainussunna-backend.onrender.com",
@@ -52,6 +53,7 @@ ALLOWED_HOSTS = [
 CORS_ALLOWED_ORIGINS = [
     'https://zainussunnaacademy.com',
     'https://www.zainussunnaacademy.com',
+    'https://admin.zainussunnaacademy.com',
     'https://api.zainussunnaacademy.com',
 ]
 
